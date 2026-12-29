@@ -1,0 +1,50 @@
+name: windows-test
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  win:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: System info
+        shell: pwsh
+        run: |
+          $out = @()
+          $out += "OS: " + (Get-CimInstance Win32_OperatingSystem).Caption
+          $out += "Version: " + [System.Environment]::OSVersion.VersionString
+          $out += "Computer: " + $env:COMPUTERNAME
+          $out += "User: " + $env:USERNAME
+          $out += "CPU: " + (Get-CimInstance Win32_Processor).Name
+          $out += "MemGB: " + [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB,1)
+          $out += "PSVersion: " + $PSVersionTable.PSVersion.ToString()
+          $out += ""
+          $out += "--- cmd ver ---"
+          $out += (cmd /c ver)
+          $out += ""
+          $out += "--- exe test ---"
+          $out += (cmd /c where.exe cmd.exe)
+          $out += ""
+          $out += "--- tools ---"
+          $out += "dotnet: " + ((dotnet --version) 2>&1 | Out-String).Trim()
+          $out += "python: " + ((python --version) 2>&1 | Out-String).Trim()
+          $out += "git: " + ((git --version) 2>&1 | Out-String).Trim()
+          $out += "java: " + ((java -version 2>&1 | Out-String).Trim())
+          $out += ""
+          $out += "time: " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+          $out | Out-File -FilePath result.txt -Encoding utf8
+          Get-Content result.txt
+      - name: Commit result
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add result.txt
+          git commit -m "win runner result"
+          git push

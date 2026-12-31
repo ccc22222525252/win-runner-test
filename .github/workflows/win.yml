@@ -1,9 +1,17 @@
-name: windows-test
+name: windows-runner
 
 on:
   push:
     branches: [ main ]
+    paths:
+      - 'command.ps1'
+      - '.github/workflows/win.yml'
   workflow_dispatch:
+    inputs:
+      command:
+        description: '要执行的 PowerShell 命令（留空则执行 command.ps1）'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -11,40 +19,57 @@ permissions:
 jobs:
   win:
     runs-on: windows-latest
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
-      - name: System info
+        with:
+          fetch-depth: 0
+
+      - name: Run command
         shell: pwsh
+        env:
+          DISPATCH_COMMAND: ${{ github.event.inputs.command }}
         run: |
+          $cmd = $env:DISPATCH_COMMAND
+          if ([string]::IsNullOrWhiteSpace($cmd)) {
+            if (Test-Path command.ps1) {
+              $cmd = Get-Content -Raw -Encoding UTF8 command.ps1
+            } else {
+              $cmd = "Write-Output 'no command.ps1'"
+            }
+          }
           $out = @()
-          $out += "OS: " + (Get-CimInstance Win32_OperatingSystem).Caption
-          $out += "Version: " + [System.Environment]::OSVersion.VersionString
-          $out += "Computer: " + $env:COMPUTERNAME
-          $out += "User: " + $env:USERNAME
-          $out += "CPU: " + (Get-CimInstance Win32_Processor).Name
-          $out += "MemGB: " + [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB,1)
-          $out += "PSVersion: " + $PSVersionTable.PSVersion.ToString()
-          $out += ""
-          $out += "--- cmd ver ---"
-          $out += (cmd /c ver)
-          $out += ""
-          $out += "--- exe test ---"
-          $out += (cmd /c where.exe cmd.exe)
-          $out += ""
-          $out += "--- tools ---"
-          $out += "dotnet: " + ((dotnet --version) 2>&1 | Out-String).Trim()
-          $out += "python: " + ((python --version) 2>&1 | Out-String).Trim()
-          $out += "git: " + ((git --version) 2>&1 | Out-String).Trim()
-          $out += "java: " + ((java -version 2>&1 | Out-String).Trim())
-          $out += ""
-          $out += "time: " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
-          $out | Out-File -FilePath result.txt -Encoding utf8
-          Get-Content result.txt
+          $out += "time: " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz")
+          $out += "runner: " + $env:RUNNER_NAME
+          $out += "os: " + (Get-CimInstance Win32_OperatingSystem).Caption
+          $out += "arch: " + $env:PROCESSOR_ARCHITECTURE
+          $out += "command:"
+          $out += $cmd
+          $out += "----- output -----"
+          try {
+            $tmp = Join-Path $env:RUNNER_TEMP "wanqiu_cmd.ps1"
+            Set-Content -Path $tmp -Value $cmd -Encoding UTF8
+            $res = & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File $tmp 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            $out += $res
+            $out += "----- exit code: $code -----"
+          } catch {
+            $out += "ERROR: " + ($_ | Out-String)
+            $out += "----- exit code: 1 -----"
+          }
+          $text = ($out -join "`n")
+          if ($text.Length -gt 60000) { $text = $text.Substring(0, 60000) + "`n...(truncated)" }
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          [System.IO.File]::WriteAllText((Join-Path $PWD "result.txt"), $text, $utf8)
+          Get-Content result.txt -Encoding UTF8 | Select-Object -First 120
+
       - name: Commit result
         shell: pwsh
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add result.txt
-          git commit -m "win runner result"
+          if (git diff --cached --quiet) { Write-Output "no change"; exit 0 }
+          git commit -m "win runner result [skip ci]"
+          git pull --rebase origin main
           git push

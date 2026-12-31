@@ -1,11 +1,6 @@
 name: windows-runner
 
 on:
-  push:
-    branches: [ main ]
-    paths:
-      - 'command.ps1'
-      - '.github/workflows/win.yml'
   workflow_dispatch:
     inputs:
       command:
